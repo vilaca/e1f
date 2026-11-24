@@ -43,6 +43,10 @@ class PaceResult:
     previous: tuple[tuple[str, float], ...]  # (YYYY-MM, EUR) of the months in the mean
     target_given: bool
     year_total: float = 0.0  # Σ deposits from Jan 1 of the as-of year to the as-of day
+    # Mean of the previous months plus the as-of month so far (reference only; the
+    # partial current month pulls it down until the month is complete). None with
+    # --target or when the pace is unavailable.
+    mean_with_current: float | None = None
 
 
 def _month_key(day: str) -> str:
@@ -97,11 +101,12 @@ def compute_pace(
     previous = tuple((key, totals.get(key, 0.0)) for key in window)
     reference = sum(amount for _key, amount in previous) / len(previous)
     short = len(previous) < months
+    with_current = (reference * len(previous) + deposited) / (len(previous) + 1)
     return PaceResult(
         Status.BOUNDED if short else Status.CALCULATED,
         REASON_SHORT_HISTORY if short else None,
         current, deposited, reference, reference - deposited,
-        months, len(previous), previous, False, year_total,
+        months, len(previous), previous, False, year_total, with_current,
     )
 
 
@@ -135,6 +140,11 @@ def render(result: PaceResult, as_of: str) -> list[str]:
         )
         return lines
     lines.append(f"Reference: {basis}: {_fmt(ref)}")
+    if result.mean_with_current is not None:
+        lines.append(
+            f"Mean incl. this month so far ({result.months_used + 1} months): "
+            f"{_fmt(result.mean_with_current)}"
+        )
     lines.append(f"Year to date ({as_of[:4]}): {_fmt(result.year_total)} deposited")
     if result.behind > 0.0:
         lines.append(f"Behind by {_fmt(result.behind)}")

@@ -2528,6 +2528,47 @@ def test_series_chart_split_renders(tmp_path, capsys):
     assert out_png.exists()
 
 
+@pytest.mark.parametrize("panel", ["twr", "xirr", "maxdd", "value", "vsbench"])
+def test_series_chart_split_panel_metric_renders(tmp_path, capsys, panel):
+    db, config, meta = _seed_three_fund_series(tmp_path)
+    out_png = tmp_path / "split.png"
+    code = perf.main(
+        _args(
+            db, config, meta, "--as-of", "2024-12-31", "--series", "10",
+            "--chart", str(out_png), "--chart-split", "--chart-split-panel", panel,
+        )
+    )
+    assert code == 0
+    assert out_png.exists()
+
+
+@pytest.mark.parametrize("top", ["twr", "vol", "xirr", "maxdd", "cost"])
+@pytest.mark.parametrize("panel", ["drawdown", "cagr", "vsbench"])
+def test_series_chart_split_whole_book_top_renders(tmp_path, capsys, top, panel):
+    db, config, meta = _seed_three_fund_series(tmp_path)
+    out_png = tmp_path / "split.png"
+    code = perf.main(
+        _args(
+            db, config, meta, "--as-of", "2024-12-31", "--series", "10",
+            "--chart", str(out_png), "--chart-split", top, "--chart-split-panel", panel,
+        )
+    )
+    assert code == 0
+    assert out_png.exists()
+
+
+def test_chart_split_panel_requires_chart_split(tmp_path, capsys):
+    db, config, meta = _seed_three_fund_series(tmp_path)
+    code = perf.main(
+        _args(
+            db, config, meta, "--as-of", "2024-12-31", "--series", "10",
+            "--chart", str(tmp_path / "c.png"), "--chart-split-panel", "twr",
+        )
+    )
+    assert code == 1
+    assert "--chart-split-panel requires --chart-split" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
     "extra",
     [["--all-holdings"], ["--chart-overlay"], ["--chart-metric", "twr"]],
@@ -2587,3 +2628,23 @@ def test_risk_metrics_max_drawdown_peak_is_first_valued_day_not_seed():
     risk = perf.risk_metrics([("2024-01-01", 90.0, 100.0), ("2024-01-02", 81.0, 0.0)])
     assert risk.max_drawdown == pytest.approx(-0.10)
     assert risk.twr == pytest.approx(0.81 - 1.0)
+
+
+def test_best_benchmark_gap_pinned(monkeypatch):
+    """Hand-computed: cumulative return (benchmark --chart lines), book minus best fund."""
+    port = [("d1", 0.10), ("d2", 0.10), ("d3", 0.00)]
+    returns = {
+        "A": [("d0", 0.5), ("d1", 0.05), ("d2", 0.00), ("d3", 0.10)],  # d0 not a book day
+        "B": [("d1", 0.02), ("d3", 0.30)],  # no d2 return
+    }
+    monkeypatch.setattr(perf, "DEFAULT_BENCHMARK_LABELS", dict.fromkeys(returns, ""))
+    monkeypatch.setattr(perf, "portfolio_return_series", lambda _db, _meta, _asof: port)
+    monkeypatch.setattr(perf, "eur_return_series", lambda _db, isin, _asof, _meta: returns[isin])
+
+    gap = perf._best_benchmark_gap("db", "meta", "d3", ["d1", "d2", "d3", "d4"])
+
+    # book: 10%, 21%, 21%. A: 5%, 5%, 15.5%. B: 2%, -, 32.6%.
+    assert gap["d1"] == pytest.approx(10.0 - 5.0)
+    assert gap["d2"] == pytest.approx(21.0 - 5.0)  # only A has a d2 point
+    assert gap["d3"] == pytest.approx(21.0 - (1.02 * 1.30 - 1.0) * 100.0)  # best = B
+    assert gap["d4"] is None  # not a book day

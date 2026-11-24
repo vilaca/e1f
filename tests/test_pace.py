@@ -128,3 +128,18 @@ def test_current_month_is_a_row_in_the_same_table():
 def test_unavailable_still_lists_the_current_month_row():
     lines = pace.render(pace.compute_pace({"2026-11": 500.0}, "2026-11-16"), "2026-11-16")
     assert lines[1].split()[:3] == ["2026-11", "€500.00", "—"]
+
+
+def test_mean_including_current_month():
+    totals = {"2026-09": 1000.0, "2026-10": 2000.0, "2026-11": 600.0}
+    result = pace.compute_pace(totals, "2026-11-16", months=2)
+    assert result.reference == 1500.0
+    assert result.mean_with_current == 1200.0  # (1000 + 2000 + 600) / 3
+    out = "\n".join(pace.render(result, "2026-11-16"))
+    assert "Mean incl. this month so far (3 months): €1,200.00" in out
+
+
+def test_mean_including_current_month_absent_with_target():
+    result = pace.compute_pace({"2026-11": 500.0}, "2026-11-16", target=1500.0)
+    assert result.mean_with_current is None
+    assert "Mean incl." not in "\n".join(pace.render(result, "2026-11-16"))

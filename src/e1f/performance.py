@@ -23,6 +23,7 @@ from typing import NamedTuple
 import matplotlib.pyplot as plt
 
 from e1f.common import (
+    DEFAULT_BENCHMARK_LABELS,
     DEFAULT_CONFIG,
     DEFAULT_CURRENCY_META,
     DEFAULT_DB,
@@ -39,14 +40,17 @@ from e1f.common import (
     contribution_to_return,
     days_since_high,
     drawdown_episodes,
+    eur_return_series,
     isin_series_points,
     load_price_series,
     load_trades,
     position_asof as _position_asof,
+    portfolio_return_series,
     position_timeline,
     price_date_asof as _price_date_asof,
     value_on as _value_on,
     wealth_and_returns as _wealth_and_returns,
+    wealth_pct,
     weighted_ter_cost,
     xirr,
 )
@@ -1402,6 +1406,7 @@ def _cmd_performance_series(
     all_holdings: bool = False,
     chart_overlay: bool = False,
     chart_split: str | None = None,
+    chart_split_panel: str = "drawdown",
 ) -> int:
     timeline = _require_timeline(db_path, config_path, isins)
     if timeline is None:
@@ -1444,7 +1449,20 @@ def _cmd_performance_series(
                 "Holdings without TER metadata contribute 0 (dilutes)."
             )
     metrics = chart_metrics or ["pnl"]
-    if chart is not None and chart_split is not None:
+    if chart is not None and chart_split in _SPLIT_WHOLE_BOOK_TOP:
+        top = {p.day: _row_metric_value(p.total, chart_split) for p in rows}
+        panel_top: dict[str, float | None] | None = None
+        if chart_split_panel == "vsbench":
+            panel_top = _best_benchmark_gap(
+                db_path, currency_meta_path, as_of, [p.day for p in rows]
+            )
+        elif chart_split_panel != "drawdown":
+            panel_top = {p.day: _row_metric_value(p.total, chart_split_panel) for p in rows}
+        _render_split_pnl_chart(
+            [_SplitDay(p.day, 0.0, 0.0, ()) for p in rows], chart, metric=chart_split,
+            panel=chart_split_panel, panel_series=panel_top, top_series=top,
+        )
+    elif chart is not None and chart_split is not None:
         per_isin_pnl = _per_isin_series(
             db_path, config_path, currency_meta_path, timeline,
             start=start, end=as_of, metrics=_SPLIT_FETCH[chart_split],
@@ -1456,7 +1474,19 @@ def _cmd_performance_series(
             split = _split_pnl(pnl_eur, per_isin_pnl["value"])
         else:
             split = _split_pnl(pnl_eur)
-        _render_split_pnl_chart(split, chart, metric=chart_split)
+        panel_series: dict[str, float | None] | None
+        if chart_split_panel == "drawdown":
+            panel_series = None
+        elif chart_split_panel == "vsbench":
+            panel_series = _best_benchmark_gap(
+                db_path, currency_meta_path, as_of, [p.day for p in rows]
+            )
+        else:
+            panel_series = {p.day: _row_metric_value(p.total, chart_split_panel) for p in rows}
+        _render_split_pnl_chart(
+            split, chart, metric=chart_split, panel=chart_split_panel,
+            panel_series=panel_series,
+        )
     elif chart is not None:
         if all_holdings:
             # One line per holding (whole book, or the --isin subset). pweight's
@@ -2175,19 +2205,69 @@ _SPLIT_FETCH = {
 }
 
 
+# whole-book columns selectable for the middle panel (besides the default drawdown)
+_SPLIT_PANEL_METRICS = ("pnl", "pnl_eur", "xirr", "twr", "cagr", "vol", "maxdd", "value", "cost")
+_SPLIT_PANEL_CHOICES = ("drawdown", *_SPLIT_PANEL_METRICS, "vsbench")
+# top-panel metrics with no profit/loss sides (ratios and path stats don't sum per side):
+# the top panel is the whole-book line alone and the concentration panel is dropped
+_SPLIT_WHOLE_BOOK_TOP = ("xirr", "twr", "cagr", "vol", "maxdd", "cost")
+_SPLIT_TOP_CHOICES = (*sorted(_SPLIT_LABELS), *_SPLIT_WHOLE_BOOK_TOP)
+
+
+def _best_benchmark_gap(
+    db_path: str,
+    currency_meta_path: str,
+    as_of: str,
+    days: list[str],
+) -> dict[str, float | None]:
+    """Day → book minus best default benchmark, in pp of cumulative return.
+
+    The same lines ``benchmark --chart`` draws: cumulative return (%) from the first
+    date of the book's return history, for the book and for each benchmark over the
+    book's return days. Each day the benchmark with the highest cumulative return is
+    the best one. A day without a book point or any benchmark point maps to ``None``.
+    """
+    port = dict(wealth_pct(portfolio_return_series(db_path, currency_meta_path, as_of)))
+    best: dict[str, float] = {}
+    for isin in DEFAULT_BENCHMARK_LABELS:
+        bench = eur_return_series(db_path, isin, as_of, currency_meta_path)
+        for day, value in wealth_pct([(d, r) for d, r in bench if d in port]):
+            best[day] = max(value, best.get(day, value))
+    return {
+        day: port[day] - best[day] if day in port and day in best else None for day in days
+    }
+
+
 def _render_split_pnl_chart(
-    split: list[_SplitDay], output: str, *, metric: str = "pnl_eur"
+    split: list[_SplitDay],
+    output: str,
+    *,
+    metric: str = "pnl_eur",
+    panel: str = "drawdown",
+    panel_series: dict[str, float | None] | None = None,
+    top_series: dict[str, float | None] | None = None,
 ) -> None:
-    """Save the profit/loss split chart: metric by side, net drawdown, gain concentration."""
+    """Save the profit/loss split chart: metric by side, middle panel, gain concentration.
+
+    The middle panel is the net drawdown unless *panel* names a whole-book column,
+    in which case *panel_series* (day → value in display units) is plotted instead.
+    With *top_series* (day → value, for metrics that don't split by side) the top
+    panel is that whole-book line alone and the concentration panel is dropped; the
+    drawdown panel is then the line's own drawdown below its running peak.
+    """
     if not split:
         print("No valued days to chart")
         return
     days = [point.day for point in split]
     xs = list(range(len(days)))
     net = [point.net for point in split]
-
-    top_label, dd_label = _SPLIT_LABELS[metric]
-    with_concentration = metric != "pnl"
+    if top_series is not None:
+        net = [top_series.get(d) for d in days]
+        top_label, _, signed = _CHART_METRIC_LABEL[metric]
+        dd_label = f"{top_label} below peak"
+    else:
+        top_label, dd_label = _SPLIT_LABELS[metric]
+    with_concentration = metric != "pnl" and top_series is None
     ratios = [3, 1.2, 1.2] if with_concentration else [3, 1.2]
     fig, axes = plt.subplots(
         len(ratios), 1, figsize=(12, 10 if with_concentration else 8), sharex=True,
@@ -2195,22 +2275,44 @@ def _render_split_pnl_chart(
     )
     ax, ax_d = axes[0], axes[1]
     ax_c = axes[2] if with_concentration else axes[1]
-    ax.fill_between(xs, [p.gains for p in split], 0.0, color="#2ecc71", alpha=0.35,
-                    label="Holdings in profit")
-    ax.fill_between(xs, [p.losses for p in split], 0.0, color="#e74c3c", alpha=0.35,
-                    label="Holdings in loss")
-    ax.plot(xs, net, color="#2c3e50", linewidth=1.8, label="Net P&L")
-    ax.axhline(0, color="#555555", linewidth=0.8, linestyle="--")
+    if top_series is None:
+        ax.fill_between(xs, [p.gains for p in split], 0.0, color="#2ecc71", alpha=0.35,
+                        label="Holdings in profit")
+        ax.fill_between(xs, [p.losses for p in split], 0.0, color="#e74c3c", alpha=0.35,
+                        label="Holdings in loss")
+        ax.plot(xs, net, color="#2c3e50", linewidth=1.8, label="Net P&L")
+        ax.axhline(0, color="#555555", linewidth=0.8, linestyle="--")
+        ax.legend(fontsize=9, loc="upper left", framealpha=0.7)
+    else:
+        known = [(i, v) for i, v in enumerate(net) if v is not None]
+        ax.plot([i for i, _ in known], [v for _, v in known], color="#2c3e50", linewidth=1.8)
+        if signed:
+            ax.axhline(0, color="#555555", linewidth=0.8, linestyle="--")
     ax.set_ylabel(top_label, fontsize=9)
-    ax.legend(fontsize=9, loc="upper left", framealpha=0.7)
 
     peak = float("-inf")
-    drawdown = []
+    drawdown: list[float | None] = []
     for value in net:
+        if value is None:
+            drawdown.append(None)
+            continue
         peak = max(peak, value)
         drawdown.append(value - peak)
-    ax_d.fill_between(xs, drawdown, 0.0, color="#e67e22", alpha=0.4)
-    ax_d.set_ylabel(dd_label, fontsize=9)
+    if panel == "drawdown":
+        ax_d.fill_between(xs, [0.0 if v is None else v for v in drawdown], 0.0,
+                          color="#e67e22", alpha=0.4)
+        ax_d.set_ylabel(dd_label, fontsize=9)
+    else:
+        points = [(i, (panel_series or {}).get(d)) for i, d in enumerate(days)]
+        points = [(i, v) for i, v in points if v is not None]
+        ax_d.plot([i for i, _ in points], [v for _, v in points], color="#e67e22", linewidth=1.5)
+        if panel == "vsbench":
+            ax_d.axhline(0, color="#555555", linewidth=0.8, linestyle="--")
+            ax_d.set_ylabel("Book − best benchmark (pp)", fontsize=9)
+        else:
+            if _CHART_METRIC_LABEL[panel][2]:
+                ax_d.axhline(0, color="#555555", linewidth=0.8, linestyle="--")
+            ax_d.set_ylabel(_CHART_METRIC_LABEL[panel][0], fontsize=9)
 
     for k in range(1, _SPLIT_TOP_K + 1) if with_concentration else ():
         shares = [(i, p.top_share(k)) for i, p in enumerate(split) if p.top_share(k) is not None]
@@ -2635,12 +2737,24 @@ Examples:
         nargs="?",
         const="pnl_eur",
         default=None,
-        choices=sorted(_SPLIT_LABELS),
+        choices=_SPLIT_TOP_CHOICES,
         metavar="METRIC",
         help="With --series --chart: split holdings by sign of P&L and plot the chosen metric "
         "for the profit side, the loss side and the net: pnl_eur (default; summed EUR P&L), "
-        "value (summed market value) or pnl (P&L %% on cost, cost-weighted per side). "
+        "value (summed market value) or pnl (P&L %% on cost, cost-weighted per side); or a "
+        f"whole-book column ({', '.join(_SPLIT_WHOLE_BOOK_TOP)}) — one line, no sides, no "
+        "concentration panel. "
         "Replaces --chart-metric; not with --all-holdings/--chart-metric/--chart-overlay.",
+    )
+    parser.add_argument(
+        "--chart-split-panel",
+        default="drawdown",
+        choices=_SPLIT_PANEL_CHOICES,
+        metavar="METRIC",
+        help="With --chart-split: what the middle panel shows — net drawdown (default) or a "
+        f"whole-book column ({', '.join(_SPLIT_PANEL_METRICS)}), or vsbench (cumulative "
+        "return of the book minus the best default benchmark that day, as in "
+        "benchmark --chart, pp).",
     )
     return parser
 
@@ -2681,6 +2795,8 @@ def main(argv: list[str] | None = None) -> int:
         chart_incompatible = diff_n is not None or args.metrics or args.contrib
         if args.chart and chart_incompatible:
             raise ValueError("--chart only composes with the default snapshot view or --series")
+        if args.chart_split_panel != "drawdown" and args.chart_split is None:
+            raise ValueError("--chart-split-panel requires --chart-split")
         if args.chart_split is not None:
             if not args.chart or series_n is None:
                 raise ValueError("--chart-split requires --series N --chart")
@@ -2754,6 +2870,7 @@ def main(argv: list[str] | None = None) -> int:
                 all_holdings=args.all_holdings,
                 chart_overlay=args.chart_overlay,
                 chart_split=args.chart_split,
+                chart_split_panel=args.chart_split_panel,
             )
         if diff_n is not None:
             end = args.as_of
