@@ -63,6 +63,7 @@ from .rebalance import (
     post_rebalance_weights,
 )
 from .returns import (
+    DEFAULT_BENCHMARK_LABELS,
     DrawdownEpisode,
     aggregate_value_series,
     breakpoint_days,
@@ -76,6 +77,7 @@ from .returns import (
     isin_series_points,
     portfolio_return_series,
     wealth_and_returns,
+    wealth_pct,
 )
 from .retry import call_with_retry
 from .scenarios import (
@@ -98,6 +100,7 @@ from .universe import (
 
 __all__ = [
     "BASE_CURRENCY",
+    "DEFAULT_BENCHMARK_LABELS",
     "DEFAULT_CONFIG",
     "DEFAULT_CURRENCY_META",
     "DEFAULT_DB",
@@ -171,6 +174,7 @@ __all__ = [
     "value_on",
     "venues_from_currency_meta",
     "wealth_and_returns",
+    "wealth_pct",
     "weighted_ter_cost",
     "xirr",
 ]

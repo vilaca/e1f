@@ -956,3 +956,35 @@ def test_paid_is_amount_per_share_and_groups_weight_by_shares():
     assert DepositImpact("d", "A", "", amount=1.0, value=None).paid is None
     (month,) = dep.group_impacts([a, b], "month")
     assert month.paid == pytest.approx(250.0 / 9.0)  # share-weighted, not mean of 25 and 30
+
+
+def _two_fund_book(tmp_path):
+    return _seed(
+        tmp_path,
+        transactions=[
+            _buy("t1", "2024-01-02", EUR_ISIN, 10.0, 10.0),
+            _buy("t2", "2024-01-03", ALT_ISIN, 5.0, 20.0),
+        ],
+        prices=[(EUR_ISIN, "2024-12-31", 12.0), (ALT_ISIN, "2024-12-31", 30.0)],
+        currencies={EUR_ISIN: "EUR", ALT_ISIN: "EUR"},
+        names={EUR_ISIN: "Euro Fund", ALT_ISIN: "Alt Fund"},
+    )
+
+
+def test_deposits_isin_filter_restricts_rows_and_totals(tmp_path, capsys):
+    db, config, meta = _two_fund_book(tmp_path)
+    code = dep.main(
+        _args(db, config, meta, "--as-of", "2024-12-31", "--isin", EUR_ISIN.lower())
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "Euro Fund" in out and "Alt Fund" not in out
+    assert "+20.0%" in out  # ROIC of the 100 → 120 subset, not the 200 → 270 book
+
+
+def test_deposits_isin_filter_unknown_isin_errors_with_bought_list(tmp_path, capsys):
+    db, config, meta = _two_fund_book(tmp_path)
+    code = dep.main(_args(db, config, meta, "--as-of", "2024-12-31", "--isin", "IE00NOPE00000"))
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "IE00NOPE00000: no deposits" in out and EUR_ISIN in out and ALT_ISIN in out

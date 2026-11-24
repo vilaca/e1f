@@ -316,7 +316,7 @@ Snapshots in euros. P&L% is still cost-basis, not TWR. P&Lctr is whose euros; Ct
   numerator). WTER (the market-value-weighted blend this is not).
 
 ### Profit/Loss split (chart-split)
-- **Where:** `performance --series --chart --chart-split [pnl_eur|value|pnl]`
+- **Where:** `performance --series --chart --chart-split [pnl_eur|value|pnl|xirr|twr|cagr|vol|maxdd|cost] [--chart-split-panel drawdown|pnl|pnl_eur|xirr|twr|cagr|vol|maxdd|value|cost|vsbench]`
 - **Type:** EUR, %, share
 - **Definition:** Each day the held funds are split by the sign of their unrealized
   EUR P&L; a fund at exactly zero is on neither side. Three panels: (1) P&L summed
@@ -327,7 +327,17 @@ Snapshots in euros. P&L% is still cost-basis, not TWR. P&Lctr is whose euros; Ct
   `--chart-split value` sums market value per side instead of P&L (the sides are
   still chosen by P&L sign); `--chart-split pnl` plots P&L % on cost, each side as
   summed P&L over summed cost (cost-weighted), net as the whole book's ratio, and
-  omits panel 3.
+  omits panel 3. `--chart-split xirr|twr|cagr|vol|maxdd|cost` has no profit/loss sides
+  (ratios and path statistics don't sum per side): panel 1 is the whole-book line alone,
+  panel 2 defaults to that line's drawdown below its running peak, and panel 3 is omitted.
+  `--chart-split-panel` swaps panel 2 for a whole-book column of the
+  same name as in `--series` (e.g. `twr`, `xirr`, `maxdd`) instead of the drawdown.
+  `vsbench` plots the book's cumulative return (%) minus the highest cumulative return
+  among the seven default benchmarks, in percentage points, each day. These are the
+  lines `benchmark --chart` draws: cumulative from the first date of the book's return
+  history, benchmarks over the book's return days. Above 0 means the book led every
+  benchmark that day. The best benchmark is picked afresh each day, so the line is not
+  one fund's track.
 - **Useful for:** whether the net comes from broad strength or a few winners
   covering losers (1, 3), and how far net P&L sits below its best (2).
 - **Don't:** read a jump as a trade — a fund changes side when it crosses zero.
@@ -683,7 +693,9 @@ minus book gain on the overlapping lots (ADR-0054). Mutually exclusive with
   (months without a buy count as 0), or `--target`. Negative means ahead.
 - **Useful for:** how much of the usual monthly contribution is still to come.
   The previous-month rows show each month's deviation from that mean, and a
-  year-to-date line totals this calendar year's deposits to the as-of day.
+  year-to-date line totals this calendar year's deposits to the as-of day. A
+  "Mean incl. this month so far" line adds the partial current month to the
+  mean, for reference only (Behind€ still uses the previous-months reference).
 - **Don't:** read it as a day-by-day pace — it is the whole-month gap, and a plan
   that buys late in the month shows as behind until it runs. A short history
   (fewer previous months than asked for) is flagged, and the mean rests on fewer

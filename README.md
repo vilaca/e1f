@@ -132,6 +132,9 @@ e1f performance --isin IE00B3VSSL01 --isin IE00B3YCGJ38  # compare a subset; rep
 e1f performance --series 90 --chart --all-holdings --isin IE00B3VSSL01 --isin IE00B3YCGJ38  # per-holding comparison chart
 e1f performance --series 90 --chart --chart-split         # EUR P&L of holdings in profit vs in loss, net, drawdown and gain concentration
 e1f performance --series 90 --chart --chart-split pnl     # same split as P&L % on cost (also: value)
+e1f performance --series 90 --chart --chart-split twr     # top panel = whole-book TWR line instead of the profit/loss sides (also: xirr, cagr, vol, maxdd, cost)
+e1f performance --series 90 --chart --chart-split --chart-split-panel twr  # middle panel = TWR instead of drawdown (also: xirr, cagr, vol, maxdd, ...)
+e1f performance --series 90 --chart --chart-split --chart-split-panel vsbench  # middle panel = book minus the best default benchmark (cumulative return as in benchmark --chart), pp
 e1f performance --metrics            # portfolio-level extended risk report (ADR-0033)
 e1f performance --metrics --series 14 # that report tabulated per trading day, last 14 days
 e1f performance --contrib            # per-holding return contribution (sums to TOTAL TWR, ADR-0033)
@@ -148,6 +151,7 @@ e1f benchmark --explain              # + provenance block
 
 # Decompose contributions vs market gain, and rank each deposit's impact (ADR-0033)
 e1f deposits                         # invested/reported/organic/ROIC + per-deposit table
+e1f deposits --isin IE00BK5BQT80    # only deposits into one (or more) ISINs
 e1f deposits --sort pnl --reverse    # biggest contributors to P&L first
 e1f deposits --as-of 2025-12-31      # value each deposit as of a past date
 e1f deposits --group year            # deposit vintages: one row per fund per year

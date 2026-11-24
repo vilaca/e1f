@@ -383,6 +383,24 @@ def _priced_isins(db_path: str) -> list[str]:
         return [row[0] for row in conn.execute("SELECT DISTINCT isin FROM prices ORDER BY isin")]
 
 
+def _filter_isins(
+    impacts: list[DepositImpact], raw: list[str] | None
+) -> list[DepositImpact]:
+    """Keep deposits into the named ISINs; unknown ISINs raise with the bought list."""
+    if not raw:
+        return impacts
+    wanted = list(dict.fromkeys(item.strip().upper() for item in raw))
+    if not all(wanted):
+        raise ValueError("--isin must be a non-empty ISIN")
+    bought = {impact.isin for impact in impacts}
+    missing = [isin for isin in wanted if isin not in bought]
+    if missing:
+        raise ValueError(
+            f"--isin {', '.join(missing)}: no deposits. Bought: {', '.join(sorted(bought))}"
+        )
+    return [impact for impact in impacts if impact.isin in wanted]
+
+
 def _book_isins(impacts: list[DepositImpact]) -> list[str]:
     """Distinct ISINs among this as-of book's deposits, sorted."""
     return sorted({impact.isin for impact in impacts})
@@ -608,13 +626,15 @@ def _cmd_deposits(
     group: str | None = None,
     against: list[str] | None = None,
     against_portfolio: bool = False,
+    isins: list[str] | None = None,
     currency_meta_path: str = DEFAULT_CURRENCY_META,
 ) -> int:
-    impacts = deposit_impacts(db_path, config_path, currency_meta_path, as_of)
-    if not impacts:
+    book = deposit_impacts(db_path, config_path, currency_meta_path, as_of)
+    if not book:
         print(f"No deposits (BUY transactions) on or before {as_of}")
         print("Ingest trades: e1f transactions trade-republic path/to/transactions.csv")
         return 0
+    impacts = _filter_isins(book, isins)
 
     summary = summarize(impacts)
     if summary is None:
@@ -622,7 +642,7 @@ def _cmd_deposits(
         return 0
 
     if against_portfolio:
-        against = _book_isins(impacts)
+        against = _book_isins(book)
 
     if against is not None:
         config = ConfigManager(config_path)
@@ -748,6 +768,15 @@ Examples:
         help="Value each deposit as of this date (default: today)",
     )
     parser.add_argument(
+        "--isin",
+        nargs="+",
+        action="extend",
+        default=None,
+        metavar="ISIN",
+        help="Only deposits into these ISINs (space-separated and/or repeated); "
+        "summary, ROIC and replays cover just that subset",
+    )
+    parser.add_argument(
         "--group",
         choices=GROUP_FIELDS,
         default=None,
@@ -845,6 +874,7 @@ def main(argv: list[str] | None = None) -> int:
             group=args.group,
             against=against,
             against_portfolio=args.against_portfolio,
+            isins=args.isin,
             currency_meta_path=args.currency_meta,
         )
     except Exception as e:  # noqa: BLE001 — CLI top-level; all errors become exit code 1

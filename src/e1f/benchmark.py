@@ -31,6 +31,7 @@ import numpy as np
 from e1f.common import (
     DEFAULT_CONFIG,
     DEFAULT_CURRENCY_META,
+    DEFAULT_BENCHMARK_LABELS,
     DEFAULT_DB,
     ConfigManager,
     MetricContract,
@@ -39,6 +40,7 @@ from e1f.common import (
     eur_return_series,
     portfolio_isins,
     portfolio_return_series,
+    wealth_pct,
 )
 
 _TRADING_DAYS = 252
@@ -48,20 +50,7 @@ _TRADING_DAYS = 252
 _MIN_OVERLAP = 2
 _VARIANCE_FLOOR = 1e-12
 
-# The default benchmark set: seven broad indices, each an accumulating (≈ total
-# return) UCITS fund already in the universe (all USD/EUR, EUR/USD FX present),
-# shown by its complete fund name (the raw config names are cryptic — "SS SPD MS
-# AL CO WO UC" etc.). Order is preserved in the output.
-_DEFAULT_BENCHMARK_LABELS = {
-    "IE00B4L5Y983": "iShares Core MSCI World (Acc)",        # SWDA / IWDA
-    "IE00B4K48X80": "iShares Core MSCI Europe (Acc)",       # IMAE / SMEA
-    "IE0003XJA0J9": "Amundi Prime All Country World (Acc)",  # WEBN
-    "IE00B5BMR087": "iShares Core S&P 500 (Acc)",           # CSPX / SXR8
-    "IE00B44Z5B48": "SPDR MSCI ACWI (Acc)",                 # SPYY / ACWI
-    "IE00B3YLTY66": "SPDR MSCI ACWI IMI (Acc)",             # SPYI / IMID
-    "IE00BK5BQT80": "Vanguard FTSE All-World (Acc)",        # VWCE / VWRA
-}
-_DEFAULT_BENCHMARK = ",".join(_DEFAULT_BENCHMARK_LABELS)
+_DEFAULT_BENCHMARK = ",".join(DEFAULT_BENCHMARK_LABELS)
 _NAME_WIDTH = 38  # fits the longest complete fund name plus the held '*' marker
 SORT_FIELDS = (
     "isin", "name", "n", "beta", "r2", "te", "ir", "vol", "maxdd", "twr",
@@ -288,8 +277,8 @@ def _priced_isins(db_path: str) -> list[str]:
 
 def _bench_name(config_path: str, isin: str) -> str:
     """Complete fund name for a default benchmark; else the config name; else the ISIN."""
-    if isin in _DEFAULT_BENCHMARK_LABELS:
-        return _DEFAULT_BENCHMARK_LABELS[isin]
+    if isin in DEFAULT_BENCHMARK_LABELS:
+        return DEFAULT_BENCHMARK_LABELS[isin]
     data = ConfigManager(config_path).get(isin)
     return str((data or {}).get("name", ""))[:_NAME_WIDTH - 1] or isin
 
@@ -474,16 +463,6 @@ _CHART_COLORS = [
 ]
 
 
-def _wealth_pct(returns: list[tuple[str, float]]) -> list[tuple[str, float]]:
-    """Cumulative return (%) from the first date."""
-    wealth = 1.0
-    result = []
-    for day, r in returns:
-        wealth *= 1.0 + r
-        result.append((day, (wealth - 1.0) * 100.0))
-    return result
-
-
 def _apply_xticks(ax: plt.Axes, all_days: list[str]) -> None:  # type: ignore[name-defined]
     n_ticks = min(10, len(all_days))
     step = max(1, len(all_days) // n_ticks)
@@ -503,7 +482,7 @@ def _render_benchmark_chart(
     """Save a cumulative-return line chart (portfolio + benchmarks) to *output*."""
     fig, ax = plt.subplots(figsize=(12, 6))
 
-    port_wealth = _wealth_pct(port)
+    port_wealth = wealth_pct(port)
     all_days = [d for d, _ in port_wealth]
     day_to_xi = {d: i for i, d in enumerate(all_days)}
     port_vals = [v for _, v in port_wealth]
@@ -514,7 +493,7 @@ def _render_benchmark_chart(
     all_vals: list[float] = list(port_vals)
     available = [(s, bs) for s, bs in bench_pairs if bs and s.status is Status.CALCULATED]
     for idx, (stats, bench) in enumerate(available):
-        bench_wealth = _wealth_pct([(d, r) for d, r in bench if d in day_to_xi])
+        bench_wealth = wealth_pct([(d, r) for d, r in bench if d in day_to_xi])
         plotted = [(day_to_xi[d], v) for d, v in bench_wealth if d in day_to_xi]
         if not plotted:
             continue

@@ -36,7 +36,10 @@ output shows the full-month gap; negative is reported as "Ahead".
 Each previous month is listed with its deviation from the reference mean, so a lumpy
 history is visible next to the mean it produces. A year-to-date line totals deposits
 from 1 January of the as-of year to the as-of day (`PaceResult.year_total`); it is
-shown even when the pace is unavailable.
+shown even when the pace is unavailable. A second reference line gives the mean of the
+previous months plus the as-of month so far (`PaceResult.mean_with_current`); the
+partial month drags it down until the month completes, so it is shown for reference
+only and never feeds Behind. It is absent with `--target` or when the pace is unavailable.
 
 ### 5. Typed outcomes
 

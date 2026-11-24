@@ -345,3 +345,28 @@ def portfolio_return_series(
     points = aggregate_value_series(valuable, first_day, as_of, db_path)
     _wealth_path, returns = wealth_and_returns(points)
     return returns
+
+
+# The default benchmark set: seven broad indices, each an accumulating (≈ total
+# return) UCITS fund already in the universe, by complete fund name. Order is
+# preserved in `benchmark` output; `performance --chart-split-panel vsbench` takes
+# the best of them each day.
+DEFAULT_BENCHMARK_LABELS = {
+    "IE00B4L5Y983": "iShares Core MSCI World (Acc)",        # SWDA / IWDA
+    "IE00B4K48X80": "iShares Core MSCI Europe (Acc)",       # IMAE / SMEA
+    "IE0003XJA0J9": "Amundi Prime All Country World (Acc)",  # WEBN
+    "IE00B5BMR087": "iShares Core S&P 500 (Acc)",           # CSPX / SXR8
+    "IE00B44Z5B48": "SPDR MSCI ACWI (Acc)",                 # SPYY / ACWI
+    "IE00B3YLTY66": "SPDR MSCI ACWI IMI (Acc)",             # SPYI / IMID
+    "IE00BK5BQT80": "Vanguard FTSE All-World (Acc)",        # VWCE / VWRA
+}
+
+
+def wealth_pct(returns: list[tuple[str, float]]) -> list[tuple[str, float]]:
+    """Cumulative return (%) from the first date — the line `benchmark --chart` draws."""
+    wealth = 1.0
+    result = []
+    for day, r in returns:
+        wealth *= 1.0 + r
+        result.append((day, (wealth - 1.0) * 100.0))
+    return result
