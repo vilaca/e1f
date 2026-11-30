@@ -197,6 +197,15 @@ def test_assign_pnl_shares_none_when_total_zero():
     assert winner.pnl_share is None and loser.pnl_share is None  # net P&L 0
 
 
+def test_assign_pnl_shares_sign_follows_row_when_total_is_loss():
+    winner = DepositImpact("d", "A", "", amount=100.0, value=110.0)   # +10
+    loser = DepositImpact("d", "B", "", amount=100.0, value=70.0)     # -30; total -20
+    dep._assign_pnl_shares([winner, loser])
+    assert winner.pnl_share == pytest.approx(50.0)    # +10 / |-20|
+    assert loser.pnl_share == pytest.approx(-150.0)   # -30 / |-20|
+    assert winner.pnl_share + loser.pnl_share == pytest.approx(-100.0)
+
+
 def test_sort_impacts_by_pnl_desc():
     a = DepositImpact("2024-01-01", "A", "", amount=100.0, value=110.0)  # +10
     b = DepositImpact("2024-01-02", "B", "", amount=100.0, value=130.0)  # +30

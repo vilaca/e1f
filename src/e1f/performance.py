@@ -2260,7 +2260,7 @@ def _render_split_pnl_chart(
         return
     days = [point.day for point in split]
     xs = list(range(len(days)))
-    net = [point.net for point in split]
+    net: list[float | None] = [point.net for point in split]
     if top_series is not None:
         net = [top_series.get(d) for d in days]
         top_label, _, signed = _CHART_METRIC_LABEL[metric]

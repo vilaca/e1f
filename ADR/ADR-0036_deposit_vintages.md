@@ -45,7 +45,7 @@ Gain€` with `Ret% = Gain/Amount` and `%P&L = Σ` of the members' shares. Like 
 grand summary, the subtotal is over the *valuable* funds only (unvaluable funds
 still show in the detail as `—` but are excluded), so the row is internally
 consistent (`Gain = Value − Amount`) and the subtotals reconcile: `Value`
-subtotals sum to the reported market value and `%P&L` subtotals sum to 100%. A
+subtotals sum to the reported market value and `%P&L` subtotals sum to 100% (−100% when the book is down: the denominator is `|total|`). A
 period whose funds are all unvaluable still lists those rows, but omits the
 `── total ──` (a `0.00 / —` subtotal under paid amounts looks broken). Periods
 are always label-ordered (`--reverse` flips period order); `--sort` applies to

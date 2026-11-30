@@ -1,8 +1,8 @@
 # ADR-0063 — `pace`: how far behind this month's deposits are
 
 **Scope:** a stable command, `e1f pace`, that compares the cash deposited so far this
-calendar month with a monthly reference taken from earlier months, and reports the
-shortfall (or surplus). It reads `transactions` only; no prices or FX.
+calendar month (or ISO week, `--by week`) with a reference taken from earlier periods,
+and reports the shortfall (or surplus). It reads `transactions` only; no prices or FX.
 
 ## Context
 
@@ -44,5 +44,24 @@ only and never feeds Behind. It is absent with `--target` or when the pace is un
 ### 5. Typed outcomes
 
 `PaceResult.status`: `CALCULATED` (full lookback or `--target`), `BOUNDED` with reason
-`SHORT_HISTORY` (fewer previous months than asked for; disclosed), `UNAVAILABLE` with
-reason `NO_PREVIOUS_MONTHS` (no deposit before this month and no `--target`).
+`SHORT_HISTORY` (fewer previous periods than asked for; disclosed), `UNAVAILABLE` with
+reason `NO_PREVIOUS_PERIODS` (no deposit before this period and no `--target`).
+
+### 6. `--by week`: the same measure over ISO weeks
+
+`--by {month,week}` (default `month`) picks the period. With `week` the period is the
+ISO week, Monday–Sunday, keyed `YYYY-Www` by trade date; the as-of week is the Monday
+through the as-of day. Decisions 1–5 hold with "period" for "month": the reference is
+the mean of the previous `--weeks` (default 26, about six months) full weeks counted
+from the first week with a deposit, a week without a buy counts as 0, Behind is the whole-period gap with
+no day-of-week pro-rating, and `--target EUR` is a per-week amount. The lookback flag
+must match the period (`--months` with `--by month`, `--weeks` with `--by week`); the
+other is refused rather than ignored. The current row names the week's Monday.
+
+Weekly deposits are lumpier than monthly ones (a monthly contribution lands in one or
+two weeks, the rest are 0), so the weekly reference is low and Behind swings; the
+weekly view is for spotting cadence, not a replacement for the monthly gap.
+
+The year-to-date line stays a calendar-year total from trade dates, not summed from
+week buckets: an ISO week can straddle 1 January (2026-W53 runs to 2027-01-03), so its
+key year is not the calendar year.
