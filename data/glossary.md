@@ -686,11 +686,13 @@ minus book gain on the overlapping lots (ADR-0054). Mutually exclusive with
   idea).
 
 ### Behind€
-- **Where:** `pace`
+- **Where:** `pace` (`--by month|week`)
 - **Type:** money, deposit shortfall
 - **Definition:** Reference − deposited so far this calendar month. The reference
   is the mean of the previous `--months` full months of BUY / SAVINGS_PLAN cash
-  (months without a buy count as 0), or `--target`. Negative means ahead.
+  (months without a buy count as 0), or `--target`. Negative means ahead. With
+  `--by week` the period is the ISO week (Monday–Sunday), the lookback is `--weeks`
+  (default 26, about six months) and `--target` is a weekly amount.
 - **Useful for:** how much of the usual monthly contribution is still to come.
   The previous-month rows show each month's deviation from that mean, and a
   year-to-date line totals this calendar year's deposits to the as-of day. A
@@ -698,8 +700,9 @@ minus book gain on the overlapping lots (ADR-0054). Mutually exclusive with
   mean, for reference only (Behind€ still uses the previous-months reference).
 - **Don't:** read it as a day-by-day pace — it is the whole-month gap, and a plan
   that buys late in the month shows as behind until it runs. A short history
-  (fewer previous months than asked for) is flagged, and the mean rests on fewer
-  months.
+  (fewer previous periods than asked for) is flagged, and the mean rests on fewer
+  periods. Weekly figures are lumpier than monthly ones: a monthly contribution
+  lands in one or two weeks and the rest count as 0.
 - **Read with:** Amount€ (the per-buy cash it sums), Invested (all-time total).
 
 ### Amount€
@@ -766,7 +769,10 @@ minus book gain on the overlapping lots (ADR-0054). Mutually exclusive with
 - **Where:** `deposits` per-deposit table
 - **Type:** money-weighted share
 - **Definition:** The row's share of the portfolio's total P&L (one buy, or
-  under `--group` that period × fund). Undefined when net P&L is zero.
+  under `--group` that period × fund), as `Gain€ / |total P&L|`. The sign follows
+  the row's own gain (winner +, loser −) even when the book is down overall, so
+  shares sum to +100% when the total is a gain and −100% when it is a loss.
+  Undefined when net P&L is zero.
 - **Useful for:** which specific deposits (or vintages) made (or lost) the money
   — two buys of the same ISIN can have very different %P&L if one was larger or
   earlier. Use it to audit contribution timing; use P&Lctr when you care about

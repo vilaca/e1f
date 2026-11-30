@@ -115,8 +115,12 @@ def _unit_value_eur(
 
 
 def _assign_pnl_shares(impacts: list[DepositImpact]) -> None:
-    """Set each deposit's share of the total P&L (mutates); None when total P&L is 0."""
-    total = sum(i.gain for i in impacts if i.gain is not None)
+    """Set each deposit's share of the total P&L (mutates); None when total P&L is 0.
+
+    The denominator is ``|total|`` so the sign always follows the row's own gain (a
+    winner is positive, a loser negative) even when the book as a whole is down.
+    """
+    total = abs(sum(i.gain for i in impacts if i.gain is not None))
     for impact in impacts:
         impact.pnl_share = (
             None if impact.gain is None or total == 0.0 else 100.0 * impact.gain / total
