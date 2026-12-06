@@ -1525,3 +1525,28 @@ etfs:
     distribution: Accumulating
     ter: 0.2
     asset_class: Equity
+  IE000XZSV718:
+    name: SS SPDR S&P 500 UCIT ETF ACC
+    tickers:
+    - SPYL
+    - SPXL
+    - SEURF
+    exchange: GR
+    figi: BBG01JRJ1852
+    listings:
+    - ticker: SPYL
+      exchange: GR
+    - ticker: SPXL
+      exchange: LN
+    - ticker: SPYL
+      exchange: LN
+    - ticker: SPYL
+      exchange: NA
+    - ticker: SEURF
+      exchange: US
+    resolved_at: '2026-12-03T11:13:34.375363+00:00'
+    source: OpenFIGI
+    fund_currency: USD
+    distribution: Accumulating
+    ter: 0.03
+    asset_class: Equity
