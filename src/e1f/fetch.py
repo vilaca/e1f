@@ -50,6 +50,7 @@ logger = logging.getLogger(__name__)
 
 # The daily bar stored next to each close (ADR-0056): `prices` column -> SQLite
 # type, and the same fields as `_fetch_ftgo` returns them alongside 'Close'.
+_XETRA_VENUE = 'GER'  # preferred among several EUR listings (ADR-0043)
 _BAR_COLUMNS = {'open': 'REAL', 'high': 'REAL', 'low': 'REAL', 'volume': 'INTEGER'}
 _BAR_SOURCE = tuple(col.capitalize() for col in _BAR_COLUMNS)
 
@@ -184,24 +185,24 @@ class DataExtractor:
 
     @classmethod
     def _pick_ftgo_listing(cls, resolved: pd.DataFrame, base: str | None) -> pd.Series:
-        """Choose one currency-qualified ftgo row (ADR-0002, then ADR-0043).
+        """Choose one currency-qualified ftgo row (ADR-0002, ADR-0043).
 
-        Share-class currency from the name still wins (true NAV, not a venue
-        overlay). When the name has no hint, prefer EUR (base, no FX) then
-        USD (the usual UCITS share-class quote). Never pin GBX while any ISO
-        listing remains (GBX pence has no EUR FX rule, ADR-0010).
+        An EUR listing wins (the valuation currency, no FX), Xetra (``GER``) before
+        any other EUR venue. Without one, the share-class currency from the name,
+        then USD. Never pin GBX while any ISO listing remains (GBX pence has no
+        EUR FX rule, ADR-0010).
         """
         ccy = resolved["symbol"].map(cls._symbol_currency)
 
         def first_of(wanted: str) -> pd.Series | None:
             hit = resolved[ccy == wanted]
+            if wanted == BASE_CURRENCY:
+                xetra = hit[hit["symbol"].str.split(":").str[-2] == _XETRA_VENUE]
+                hit = xetra if not xetra.empty else hit
             return hit.iloc[0] if not hit.empty else None
 
-        if base:
-            row = first_of(base)
-            if row is not None:
-                return row
-        for wanted in (BASE_CURRENCY, "USD"):
+        wanted_order = (BASE_CURRENCY, *([base] if base else []), "USD")
+        for wanted in wanted_order:
             row = first_of(wanted)
             if row is not None:
                 return row
@@ -213,10 +214,8 @@ class DataExtractor:
     def _resolve_ftgo(self, isin: str) -> dict[str, str]:
         """Resolve an ISIN to a pinned ftgo security {xid, symbol, currency}.
 
-        Searches ftgo by ISIN (precise). Prefers the listing quoted in the
-        fund's own share-class currency (from its name) so prices are the true
-        NAV currency, not a venue FX overlay; when the name has no currency
-        hint, prefers EUR then USD (ADR-0043). The result is pinned and
+        Searches ftgo by ISIN (precise). Prefers an EUR listing (Xetra first),
+        then the share-class currency from the name, then USD (ADR-0043). The result is pinned and
         reused so the security can't drift as FT Markets search ordering
         changes. Raises ValueError if nothing matches.
         """

@@ -230,8 +230,8 @@ project root, so commands work from any directory. Flag overrides are per comman
 ## Price sources
 
 ftgo resolves securities **by ISIN** and pins the chosen listing in
-`data/currency_metadata.yaml`, preferring the listing quoted in the fund's own
-share-class currency, then EUR then USD when the name has no currency hint
+`data/currency_metadata.yaml`, preferring an EUR listing (Xetra first), then the fund's own
+share-class currency, then USD
 (`ADR/ADR-0043_eur_over_gbx_listing_fallback.md`), so the fetched security can't
 drift as FT Markets search ordering changes. When `--fallback` is set and ftgo has no data for an ISIN, fetch tries
 yfinance using the tickers from the config (trying `.L` and `.DE` suffixes for
