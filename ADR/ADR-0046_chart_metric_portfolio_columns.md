@@ -4,7 +4,7 @@
 `pweight`, `ter`, `fee_yr`, `units`, `avg`, `last_px` — the numeric columns
 `portfolio` already reports, now chartable alongside the existing
 `pnl/pnl_eur/xirr/twr/cagr/vol/maxdd/value/cost`. No new subcommand, no change
-to `portfolio` itself, no EUR conversion added anywhere.
+to `portfolio` itself, and the chart's `last_px` stays native.
 
 ## Context
 
@@ -39,8 +39,8 @@ booked at EUR transaction price); `last_px` is the fund's own pinned quote
 currency (`series.currency`) and the axis/title say which. An earlier version
 of this decision converted `last_px` to EUR via `convert_to_eur`; that was
 reverted — the chart is meant to show the fund's own tape, not a EUR-book
-view of it. `portfolio` itself is untouched: no `last_px`-to-EUR conversion
-was added there either.
+view of it. `portfolio`'s own `Last px` column is EUR; the chart metric is
+deliberately not.
 
 **`pweight`'s denominator is always the whole book.** Unlike every other
 per-holding metric, `pweight` does not answer "what's this row's share of

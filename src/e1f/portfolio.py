@@ -126,10 +126,12 @@ def _latest_close(db_path: str, isin: str, as_of: str | None = None) -> tuple[st
     return (str(row[0])[:10], float(row[1])) if row else None
 
 
-def _last_known_price(db_path: str, isin: str, as_of: str | None = None) -> float | None:
-    """Latest close in native currency (the ``Last px`` column); None if unpriced."""
-    latest = _latest_close(db_path, isin, as_of)
-    return latest[1] if latest else None
+def _last_known_price(
+    db_path: str, currency_meta_path: str, isin: str, as_of: str | None = None
+) -> float | None:
+    """Latest close in EUR (the ``Last px`` column), FX as of the close's own date;
+    None when unpriced or unconvertible — the per-share ``_eur_value``."""
+    return _eur_value(db_path, currency_meta_path, isin, 1.0, as_of)
 
 
 def _eur_value(
@@ -433,7 +435,7 @@ class PortfolioDiffRow:
     estimated: bool             # at least one endpoint's close is carried forward
     delta_weight: float | None  # %-pt change in cost-basis book weight; None for TOTAL
     delta_avg: float | None     # change in avg cost per share; None if not held at both
-    delta_last_px: float | None # change in native-currency last close; None if unpriced
+    delta_last_px: float | None # change in EUR last close; None if unpriced
 
     @property
     def valuable(self) -> bool:
@@ -448,7 +450,7 @@ class _IsinsPoint:
     cost: float
     eur_value: float | None
     estimated: bool
-    last_px: float | None  # native currency, None if unpriced
+    last_px: float | None  # EUR, None if unpriced
 
     @property
     def avg_cost(self) -> float | None:
@@ -466,7 +468,7 @@ def _isin_snapshot(
         value, estimated = _eur_value_estimated(
             db_path, currency_meta_path, h.symbol, h.shares, as_of
         )
-        last_px = _last_known_price(db_path, h.symbol, as_of)
+        last_px = _last_known_price(db_path, currency_meta_path, h.symbol, as_of)
         if h.symbol in result:
             prev = result[h.symbol]
             merged_value = (
@@ -717,7 +719,8 @@ def _cmd_portfolio(
     }
     total_market_value = sum(v for v in eur_values.values() if v is not None)
     last_prices = {
-        holding.symbol: _last_known_price(db_path, holding.symbol, as_of) for holding in holdings
+        holding.symbol: _last_known_price(db_path, currency_meta_path, holding.symbol, as_of)
+        for holding in holdings
     }
     since_high = _days_since_high_by_isin(
         db_path, currency_meta_path, rows, {h.symbol for h in holdings}, as_of

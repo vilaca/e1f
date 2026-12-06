@@ -287,7 +287,7 @@ same file is idempotent (duplicate `(broker, transaction_id)` rows are skipped).
 Use `e1f transactions list` to view stored trades.
 
 Holdings and cost basis: `ADR/ADR-0005_portfolio_holdings_from_transactions.md`
-(output in `src/e1f/portfolio.py`). Every row shows `Avg paid`, the native `Last px` and
+(output in `src/e1f/portfolio.py`). Every row shows `Avg paid`, the EUR `Last px` (close × FX at the close's date) and
 `Chg%` (EUR value against total paid) and `SinceHi` (days since the fund's TWR peak, as in `performance`; `--sort sincehi`). `--show-cost-basis` adds units, total paid, an FX-converted EUR
 market value and market-value-weighted fee / TER (`ADR/ADR-0032_portfolio_fx_market_value.md`);
 holdings with no price or FX are excluded from those totals with a warning.
