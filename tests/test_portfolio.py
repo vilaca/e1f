@@ -223,38 +223,60 @@ def test_sort_holdings_by_weight_desc():
 
 
 def test_last_known_price_reads_latest_close(tmp_path):
-    from contextlib import closing
-    import sqlite3
-
-    db = tmp_path / "t.db"
-    with closing(sqlite3.connect(db)) as conn:
-        conn.execute(
-            "CREATE TABLE prices (isin TEXT, date TEXT, close REAL, "
-            "PRIMARY KEY (isin, date))"
-        )
-        conn.executemany(
-            "INSERT INTO prices VALUES (?, ?, ?)",
-            [
-                (ISIN_ETF, "2024-01-01", 100.0),
-                (ISIN_ETF, "2024-01-03", 105.0),  # latest date
-                (ISIN_ETF, "2024-01-02", None),   # NULL close ignored
-            ],
-        )
-        conn.commit()
-
-    assert _last_known_price(str(db), ISIN_ETF) == pytest.approx(105.0)
-    assert _last_known_price(str(db), "ZZ0000000000") is None
+    db, _config, meta = _seed_valued(
+        tmp_path,
+        transactions=[_vbuy("t1", "2024-01-01", ISIN_ETF, 1.0, 100.0)],
+        prices=[
+            (ISIN_ETF, "2024-01-01", 100.0),
+            (ISIN_ETF, "2024-01-03", 105.0),  # latest date
+            (ISIN_ETF, "2024-01-02", None),   # NULL close ignored
+        ],
+        currencies={ISIN_ETF: "EUR"},
+        names={ISIN_ETF: "Euro Fund"},
+    )
+    assert _last_known_price(db, meta, ISIN_ETF) == pytest.approx(105.0)
+    assert _last_known_price(db, meta, "ZZ0000000000") is None
 
 
-def test_last_known_price_no_prices_table(tmp_path):
-    from contextlib import closing
-    import sqlite3
+def test_last_known_price_converts_to_eur(tmp_path):
+    # USD close 120 at EUR/USD 1.2 on the close's own date → €100 per share.
+    db, _config, meta = _seed_valued(
+        tmp_path,
+        transactions=[_vbuy("t1", "2024-01-01", ISIN_USD, 10.0, 90.0)],
+        prices=[(ISIN_USD, "2024-06-01", 120.0)],
+        fx=[("EUR", "USD", "2024-06-01", 1.2)],
+        currencies={ISIN_USD: "USD"},
+        names={ISIN_USD: "Dollar Fund"},
+    )
+    assert _last_known_price(db, meta, ISIN_USD) == pytest.approx(100.0)
 
-    db = tmp_path / "t.db"
-    with closing(sqlite3.connect(db)) as conn:
-        conn.execute("CREATE TABLE other (x INTEGER)")
-        conn.commit()
-    assert _last_known_price(str(db), ISIN_ETF) is None
+
+def test_last_known_price_none_without_fx(tmp_path):
+    db, _config, meta = _seed_valued(
+        tmp_path,
+        transactions=[_vbuy("t1", "2024-01-01", ISIN_USD, 10.0, 90.0)],
+        prices=[(ISIN_USD, "2024-06-01", 120.0)],  # priced but no FX rate seeded
+        currencies={ISIN_USD: "USD"},
+        names={ISIN_USD: "Dollar Fund"},
+    )
+    assert _last_known_price(db, meta, ISIN_USD) is None
+
+
+def test_main_portfolio_last_px_is_eur_and_agrees_with_avg_paid(tmp_path, capsys):
+    # 10 @ €90 → avg 90.0000; USD close 120 at EUR/USD 1.2 → Last px €100.00, Chg% +11.1%.
+    db, config, meta = _seed_valued(
+        tmp_path,
+        transactions=[_vbuy("t1", "2024-01-01", ISIN_USD, 10.0, 90.0)],
+        prices=[(ISIN_USD, "2024-06-01", 120.0)],
+        fx=[("EUR", "USD", "2024-06-01", 1.2)],
+        currencies={ISIN_USD: "USD"},
+        names={ISIN_USD: "Dollar Fund"},
+    )
+    code = portfolio_mod.main(_pargs(db, config, meta, "--as-of", "2024-06-01"))
+    out = capsys.readouterr().out
+    assert code == 0
+    row = next(line for line in out.splitlines() if line.startswith(ISIN_USD))
+    assert row.split()[-4:-1] == ["90.0000", "100.00", "+11.1%"]
 
 
 def test_main_portfolio_corrupt_db_returns_error(tmp_path, capsys):

@@ -21,7 +21,7 @@ on EUR market value) reported ~€8.17/yr for the same book.
 **Market value is FX-converted EUR.** Each holding's value is
 `shares × latest close × FX`, converted with the shared `convert_to_eur` using
 the FX rate as of the close's own date (ADR-0010). The column is relabelled
-`Value€`; `Last px` stays the native close. When a holding has no price, no pinned
+`Value€`; `Last px` is the per-share EUR value (close × FX at the close's date). When a holding has no price, no pinned
 trade currency, or no FX rate, its value is `—` and it is excluded from the market
 value / fee / weighted-TER totals (never a silent zero), matching `performance`'s
 valuation contract. The reused primitive keeps `portfolio`'s value identical to
@@ -44,7 +44,7 @@ computed once per command and threaded into `sort_holdings`.
 **Reuse, not duplication.** `convert_to_eur` / `pinned_quote_currency` come from
 `common` (the same primitives `performance` and `overlap` use); no cross-command
 import (ADR-0003). `_latest_close` returns the close *and its date* for the FX
-lookup; `_last_known_price` is a thin wrapper over it for the native `Last px`.
+lookup; `_last_known_price` is `_eur_value` for one share, giving `Last px` in EUR.
 
 ## Consequences
 
