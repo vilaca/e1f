@@ -19,8 +19,8 @@ ftgo is the sole default source. yfinance is available only via an explicit
 - **Reproducibility** — ftgo resolves by ISIN (one canonical security); yfinance
   resolves by ticker, which is exchange-specific and can silently return a
   different listing on different runs.
-- **Currency correctness** — ftgo results are pinned to the fund's own share-class
-  currency (see ADR-0002); Yahoo tickers are exchange-quoted and may introduce
+- **Currency correctness** — ftgo results are pinned to an EUR listing, else the
+  fund's own share-class currency (see ADR-0002, ADR-0043); Yahoo tickers are exchange-quoted and may introduce
   an FX overlay (e.g. a USD-class ETF quoted in GBX on LSE).
 - **Opt-in, not silent fallback** — the original design had an automatic fallback.
   This was made opt-in so users know when data comes from an inferior source and

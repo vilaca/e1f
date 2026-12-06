@@ -25,10 +25,9 @@ cannot be distinguished from legacy fund keys in that format, but malformed
 fund/FX values fail closed instead of flowing into command-specific casts.
 Writes use a fully flushed temporary file followed by atomic replacement.
 
-Resolution logic prefers the listing quoted in the fund's own share-class currency
-(parsed from the fund name, e.g. `"iShares … USD (Acc)"` → `USD`). When the
-currency cannot be determined, listing preference is ADR-0043 (EUR then USD),
-not first-match.
+Resolution logic picks the listing by ADR-0043: an EUR listing (Xetra first), then
+the fund's own share-class currency parsed from the name (e.g.
+`"iShares … USD (Acc)"` → `USD`), then USD, not first-match.
 
 ## Rationale
 
