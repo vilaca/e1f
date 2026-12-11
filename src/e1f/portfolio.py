@@ -11,10 +11,14 @@ Usage:
 import argparse
 import sqlite3
 import sys
+from bisect import bisect_right
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+
+import matplotlib.pyplot as plt
+import numpy as np
 
 from e1f.common import (
     DEFAULT_CONFIG,
@@ -28,6 +32,7 @@ from e1f.common import (
     build_series,
     convert_to_eur,
     holding_days_since_high,
+    load_price_series,
     pinned_quote_currency,
     position_timeline,
     weighted_ter_cost,
@@ -214,6 +219,30 @@ def compute_holdings(
             )
         )
     return holdings
+
+
+def merge_holdings_across_brokers(holdings: list[Holding]) -> list[Holding]:
+    """Collapse per-broker positions into one per symbol (shares and cost summed).
+
+    The merged ``broker`` is the sorted, ``+``-joined set of brokers holding it.
+    """
+    by_symbol: dict[str, list[Holding]] = {}
+    for holding in holdings:
+        by_symbol.setdefault(holding.symbol, []).append(holding)
+    merged: list[Holding] = []
+    for symbol, group in by_symbol.items():
+        shares = sum(h.shares for h in group)
+        total_paid = sum(h.total_paid for h in group)
+        merged.append(
+            Holding(
+                broker="+".join(sorted({h.broker for h in group})),
+                symbol=symbol,
+                shares=shares,
+                avg_cost=total_paid / shares,
+                total_paid=total_paid,
+            )
+        )
+    return merged
 
 
 def holding_weight_pct(holding: Holding, total_invested: float) -> float:
@@ -704,6 +733,8 @@ def _cmd_portfolio(
     show_status = show_status or explain  # --explain implies status visibility (ADR-0014)
     rows = _load_trade_rows(db_path, as_of)
     holdings = compute_holdings(rows)
+    if not show_broker:
+        holdings = merge_holdings_across_brokers(holdings)
 
     if not holdings:
         print("No ETF holdings in database")
@@ -808,6 +839,148 @@ def _cmd_portfolio(
     return 0
 
 
+def _eur_price_series(
+    db_path: str, currency_meta_path: str, isin: str, as_of: str
+) -> tuple[list[date], list[float]]:
+    """Daily closes in EUR (FX on each close's own date); days without FX are skipped."""
+    quote = pinned_quote_currency(isin, currency_meta_path)
+    if quote is None:
+        raise ValueError(f"{isin}: no pinned quote currency, cannot express prices in EUR")
+    dates, closes = load_price_series(db_path, isin, as_of)
+    days: list[date] = []
+    prices: list[float] = []
+    for day, close in zip(dates, closes, strict=True):
+        try:
+            prices.append(convert_to_eur(close, quote, day, db_path))
+        except ValueError:
+            continue
+        days.append(date.fromisoformat(day))
+    return days, prices
+
+
+def _cmd_chart_buys(
+    db_path: str,
+    config_path: str,
+    isin: str,
+    output: str,
+    *,
+    as_of: str,
+    currency_meta_path: str = DEFAULT_CURRENCY_META,
+) -> int:
+    """Plot one fund's EUR closes from its first buy's month, each buy marked on the line."""
+    rows = [r for r in _load_trade_rows(db_path, as_of) if r[2] == isin]
+    buys = [r for r in rows if r[3] in BUY_SIDES]
+    if not buys:
+        raise ValueError(f"no buys for {isin} on or before {as_of}")
+    first_month = date.fromisoformat(buys[0][1][:10]).replace(day=1)
+    series = _eur_price_series(db_path, currency_meta_path, isin, as_of)
+    kept = [(d, p) for d, p in zip(*series, strict=True) if d >= first_month]
+    days = [d for d, _ in kept]
+    prices = [p for _, p in kept]
+    if not days:
+        raise ValueError(f"{isin}: no EUR-convertible price history")
+
+    fig, ax = plt.subplots(figsize=(11, 5))
+    ax.plot(
+        np.array(days, dtype="datetime64[D]"),
+        prices,
+        color="#4c72b0",
+        linewidth=1.2,
+        label="Close (EUR)",
+    )
+    # Markers sit on the line: each buy is drawn at the close of its day (or the latest
+    # earlier close when the market was shut), not at the executed price, which can differ.
+    marks = []
+    for row in buys:
+        idx = bisect_right(days, date.fromisoformat(row[1][:10])) - 1
+        if idx >= 0:
+            marks.append((days[idx], prices[idx], row[4]))
+    ax.scatter(
+        np.array([m[0] for m in marks], dtype="datetime64[D]"),
+        [m[1] for m in marks],
+        s=[20 + 2.0 * m[2] for m in marks],
+        color="#c44e52",
+        edgecolor="black",
+        linewidth=0.5,
+        zorder=3,
+        label=f"Buys ({len(marks)})",
+    )
+    held = merge_holdings_across_brokers(compute_holdings(rows))
+    if held:
+        ax.axhline(
+            held[0].avg_cost,
+            color="#55a868",
+            linestyle="--",
+            linewidth=1.0,
+            label=f"Avg paid €{held[0].avg_cost:,.2f}",
+        )
+    ax.set_ylabel("EUR per share")
+    ax.set_title(f"{_etf_name(config_path, isin)} ({isin}) — closes and buys")
+    ax.legend(loc="best", fontsize=8, framealpha=0.7)
+    ax.grid(True, linestyle="--", linewidth=0.4, alpha=0.5)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    fig.autofmt_xdate()
+    plt.tight_layout()
+    plt.savefig(output, dpi=150)
+    plt.close(fig)
+    print(f"Chart saved to {output}")
+    return 0
+
+
+def _cmd_chart_all(
+    db_path: str,
+    config_path: str,
+    output: str,
+    *,
+    as_of: str,
+    currency_meta_path: str = DEFAULT_CURRENCY_META,
+) -> int:
+    """Plot every open holding's EUR closes rebased to 100 at its first buy's month."""
+    rows = _load_trade_rows(db_path, as_of)
+    held = {h.symbol for h in compute_holdings(rows)}
+    if not held:
+        raise ValueError("No ETF holdings in database")
+    first_buy: dict[str, date] = {}
+    for row in rows:
+        if row[3] in BUY_SIDES and row[2] in held:
+            first_buy.setdefault(row[2], date.fromisoformat(row[1][:10]).replace(day=1))
+
+    fig, ax = plt.subplots(figsize=(11, 6))
+    plotted = 0
+    palette = [plt.get_cmap("tab20")(i) for i in range(20)]
+    for isin in sorted(held & first_buy.keys()):
+        series = _eur_price_series(db_path, currency_meta_path, isin, as_of)
+        kept = [(d, p) for d, p in zip(*series, strict=True) if d >= first_buy[isin]]
+        if not kept:
+            continue
+        base = kept[0][1]
+        ax.plot(
+            np.array([d for d, _ in kept], dtype="datetime64[D]"),
+            [100.0 * p / base for _, p in kept],
+            linewidth=1.2,
+            color=palette[plotted % len(palette)],
+            label=f"{_etf_name(config_path, isin)} ({isin})",
+        )
+        plotted += 1
+    if not plotted:
+        plt.close(fig)
+        raise ValueError("no EUR-convertible price history for any holding")
+    ax.axhline(100.0, color="grey", linestyle=":", linewidth=0.8)
+    ax.set_ylabel("EUR close, 100 = first close from first buy's month")
+    ax.set_title("Holdings — EUR closes rebased to 100")
+    ax.legend(loc="best", fontsize=7, framealpha=0.7)
+    ax.grid(True, linestyle="--", linewidth=0.4, alpha=0.5)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    fig.autofmt_xdate()
+    plt.tight_layout()
+    plt.savefig(output, dpi=150)
+    plt.close(fig)
+    print(f"Chart saved to {output}")
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="e1f portfolio",
@@ -826,6 +999,8 @@ Examples:
   e1f portfolio --sort weight --reverse
   e1f portfolio --show-status
   e1f portfolio --explain
+  e1f portfolio --chart buys.png --isin IE00B3RBWM25
+  e1f portfolio --chart-all all.png
         """,
     )
     parser.add_argument("--db", "-d", default=DEFAULT_DB, help="Database file path")
@@ -885,6 +1060,23 @@ Examples:
         action="store_true",
         help="Show broker column",
     )
+    parser.add_argument(
+        "--chart",
+        nargs="?",
+        const="chart.png",
+        metavar="FILE",
+        help="Save a price chart (EUR closes, one marker per buy on that day's close, "
+        "average-paid line) for the fund given by --isin (default file: chart.png)",
+    )
+    parser.add_argument("--isin", help="Fund to chart with --chart")
+    parser.add_argument(
+        "--chart-all",
+        nargs="?",
+        const="chart-all.png",
+        metavar="FILE",
+        help="Save one chart of every open holding's EUR closes, each rebased to 100 at "
+        "the first close of its first buy's month (default file: chart-all.png)",
+    )
 
     return parser
 
@@ -913,6 +1105,27 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         _validate_as_of(args.as_of)
+        if args.chart_all is not None:
+            if args.chart is not None or args.isin:
+                raise ValueError("--chart-all cannot be combined with --chart or --isin")
+            return _cmd_chart_all(
+                args.db,
+                args.config,
+                args.chart_all,
+                as_of=args.as_of,
+                currency_meta_path=args.currency_meta,
+            )
+        if args.chart is not None:
+            if not args.isin:
+                raise ValueError("--chart needs --isin")
+            return _cmd_chart_buys(
+                args.db,
+                args.config,
+                args.isin,
+                args.chart,
+                as_of=args.as_of,
+                currency_meta_path=args.currency_meta,
+            )
         diff_n = _validate_positive_int(args.diff, "--diff")
         if diff_n is not None:
             end = args.as_of

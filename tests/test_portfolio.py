@@ -12,6 +12,7 @@ from e1f.portfolio import (
     Holding,
     compute_holdings,
     holding_weight_pct,
+    merge_holdings_across_brokers,
     sort_holdings,
     yearly_fee_est,
     _broker_label,
@@ -161,6 +162,55 @@ def test_compute_holdings_keeps_brokers_separate():
             total_paid=100.0,
         ),
     ]
+
+
+def test_merge_holdings_across_brokers_sums_shares_and_cost():
+    holdings = [
+        Holding(BROKER_OTHER, ISIN_ETF, 2.0, 90.0, 180.0),
+        Holding(BROKER_TRADE_REPUBLIC, ISIN_ETF, 1.0, 100.0, 100.0),
+        Holding(BROKER_TRADE_REPUBLIC, ISIN_SECOND, 4.0, 10.0, 40.0),
+    ]
+    assert merge_holdings_across_brokers(holdings) == [
+        Holding(
+            broker=f"{BROKER_OTHER}+{BROKER_TRADE_REPUBLIC}",
+            symbol=ISIN_ETF,
+            shares=3.0,
+            avg_cost=280.0 / 3.0,
+            total_paid=280.0,
+        ),
+        Holding(BROKER_TRADE_REPUBLIC, ISIN_SECOND, 4.0, 10.0, 40.0),
+    ]
+
+
+def test_main_portfolio_merges_brokers_unless_show_broker(tmp_path, capsys):
+    from e1f.transactions import BROKER_XTB, init_transactions_database
+
+    db = tmp_path / "t.db"
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml.dump({"etfs": {ISIN_ETF: {"name": "Test ETF"}}}))
+    init_transactions_database(str(db))
+    with closing(sqlite3.connect(db)) as conn:
+        conn.executemany(
+            "INSERT INTO transactions (broker, transaction_id, datetime, symbol, side,"
+            " shares, price, fee, tax) VALUES (?, ?, ?, ?, 'BUY', ?, ?, 0, 0)",
+            [
+                (BROKER_TRADE_REPUBLIC, "t1", "2024-01-01T00:00:00", ISIN_ETF, 1.0, 100.0),
+                (BROKER_XTB, "t2", "2024-01-01T00:00:00", ISIN_ETF, 2.0, 90.0),
+            ],
+        )
+        conn.commit()
+    args = ["--db", str(db), "--config", str(config), "--as-of", "2024-02-01"]
+
+    assert portfolio_mod.main(args) == 0
+    merged = capsys.readouterr().out
+    assert sum(ISIN_ETF in line for line in merged.splitlines() if line[:1] != "⚠") == 1
+    assert "Total: 1 holdings" in merged
+    assert "93.3333" in merged  # (100 + 180) / 3
+
+    assert portfolio_mod.main([*args, "--show-broker"]) == 0
+    split = capsys.readouterr().out
+    assert sum(ISIN_ETF in line for line in split.splitlines() if line[:1] != "⚠") == 2
+    assert "Total: 2 holdings" in split
 
 
 def test_compute_holdings_skips_zero_or_negative_shares():
@@ -496,7 +546,7 @@ def test_main_portfolio_shows_weight_column(tmp_path, capsys):
             "INSERT INTO transactions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (BROKER_TRADE_REPUBLIC, "1", "2024-01-01", ISIN_ETF, "BUY", 1.0, 100.0, 0.0, 0.0),
-                (BROKER_XTB, "2", "2024-01-02", ISIN_ETF, "BUY", 1.0, 300.0, 0.0, 0.0),
+                (BROKER_XTB, "2", "2024-01-02", ISIN_SECOND, "BUY", 1.0, 300.0, 0.0, 0.0),
             ],
         )
         conn.commit()
@@ -513,7 +563,7 @@ def test_main_portfolio_shows_weight_column(tmp_path, capsys):
     # Avg paid, Last px and Chg% show without --show-cost-basis too; no price → n/a.
     header = next(line for line in out.splitlines() if line.startswith("ISIN"))
     assert header.split()[-7:] == ["Weight", "Avg", "paid", "Last", "px", "Chg%", "SinceHi"]
-    rows = [line for line in out.splitlines() if line.startswith(ISIN_ETF)]
+    rows = [line for line in out.splitlines() if line.startswith(("IE00B4L5Y983", ISIN_SECOND))]
     assert [row.split()[-5:] for row in rows] == [
         ["25.0%", "100.0000", "—", "n/a", "n/a"], ["75.0%", "300.0000", "—", "n/a", "n/a"],
     ]
@@ -1067,3 +1117,75 @@ def test_main_portfolio_diff_invalid_as_of(tmp_path, capsys):
     out = capsys.readouterr().out
     assert code == 1
     assert "✗ Error:" in out
+
+
+def test_chart_buys_saves_png_and_rejects_unbought_or_missing_isin(tmp_path, capsys):
+    from e1f.transactions import init_transactions_database
+
+    db = tmp_path / "t.db"
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml.dump({"etfs": {ISIN_ETF: {"name": "Test ETF"}}}))
+    meta = tmp_path / "currency_metadata.yaml"
+    meta.write_text(yaml.dump({ISIN_ETF: {"currency": "EUR"}}))
+    init_transactions_database(str(db))
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute(
+            "CREATE TABLE prices (isin TEXT, date TEXT, close REAL, PRIMARY KEY (isin, date))"
+        )
+        conn.executemany(
+            "INSERT INTO prices VALUES (?, ?, ?)",
+            [(ISIN_ETF, f"2024-01-0{d}", 100.0 + d) for d in range(1, 6)],
+        )
+        conn.execute(
+            "INSERT INTO transactions (broker, transaction_id, datetime, symbol, side,"
+            " shares, price, fee, tax) VALUES (?, 't1', '2024-01-02T00:00:00', ?, 'BUY',"
+            " 1.0, 102.0, 0, 0)",
+            (BROKER_TRADE_REPUBLIC, ISIN_ETF),
+        )
+        conn.commit()
+    out = tmp_path / "buys.png"
+    base = ["--db", str(db), "--config", str(config), "--currency-meta", str(meta),
+            "--as-of", "2024-02-01"]
+
+    assert portfolio_mod.main([*base, "--chart", str(out), "--isin", ISIN_ETF]) == 0
+    assert out.stat().st_size > 0
+
+    assert portfolio_mod.main([*base, "--chart", str(out)]) == 1
+    assert "--chart needs --isin" in capsys.readouterr().out
+    assert portfolio_mod.main([*base, "--chart", str(out), "--isin", "XX0000000000"]) == 1
+    assert "no buys for XX0000000000" in capsys.readouterr().out
+
+
+def test_chart_all_saves_png_and_rejects_combined_flags(tmp_path, capsys):
+    from e1f.transactions import init_transactions_database
+
+    db = tmp_path / "t.db"
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml.dump({"etfs": {ISIN_ETF: {"name": "Test ETF"}}}))
+    meta = tmp_path / "currency_metadata.yaml"
+    meta.write_text(yaml.dump({ISIN_ETF: {"currency": "EUR"}}))
+    init_transactions_database(str(db))
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute(
+            "CREATE TABLE prices (isin TEXT, date TEXT, close REAL, PRIMARY KEY (isin, date))"
+        )
+        conn.executemany(
+            "INSERT INTO prices VALUES (?, ?, ?)",
+            [(ISIN_ETF, f"2024-01-0{d}", 100.0 + d) for d in range(1, 6)],
+        )
+        conn.execute(
+            "INSERT INTO transactions (broker, transaction_id, datetime, symbol, side,"
+            " shares, price, fee, tax) VALUES (?, 't1', '2024-01-02T00:00:00', ?, 'BUY',"
+            " 1.0, 102.0, 0, 0)",
+            (BROKER_TRADE_REPUBLIC, ISIN_ETF),
+        )
+        conn.commit()
+    out = tmp_path / "all.png"
+    base = ["--db", str(db), "--config", str(config), "--currency-meta", str(meta),
+            "--as-of", "2024-02-01"]
+
+    assert portfolio_mod.main([*base, "--chart-all", str(out)]) == 0
+    assert out.stat().st_size > 0
+
+    assert portfolio_mod.main([*base, "--chart-all", str(out), "--isin", ISIN_ETF]) == 1
+    assert "--chart-all cannot be combined" in capsys.readouterr().out
