@@ -1189,3 +1189,51 @@ def test_chart_all_saves_png_and_rejects_combined_flags(tmp_path, capsys):
 
     assert portfolio_mod.main([*base, "--chart-all", str(out), "--isin", ISIN_ETF]) == 1
     assert "--chart-all cannot be combined" in capsys.readouterr().out
+
+
+def test_chart_buys_accumulates_same_day_buys_into_one_marker(tmp_path, monkeypatch):
+    import matplotlib.axes
+
+    from e1f.transactions import init_transactions_database
+
+    db = tmp_path / "t.db"
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml.dump({"etfs": {ISIN_ETF: {"name": "Test ETF"}}}))
+    meta = tmp_path / "currency_metadata.yaml"
+    meta.write_text(yaml.dump({ISIN_ETF: {"currency": "EUR"}}))
+    init_transactions_database(str(db))
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute(
+            "CREATE TABLE prices (isin TEXT, date TEXT, close REAL, PRIMARY KEY (isin, date))"
+        )
+        conn.executemany(
+            "INSERT INTO prices VALUES (?, ?, ?)",
+            [(ISIN_ETF, f"2024-01-0{d}", 100.0 + d) for d in range(1, 6)],
+        )
+        # Two buys on 2024-01-02 (close 102): 1 + 2 shares; one on 2024-01-04 (close 104): 1 share.
+        for tid, day, shares in (("t1", "02", 1.0), ("t2", "02", 2.0), ("t3", "04", 1.0)):
+            conn.execute(
+                "INSERT INTO transactions (broker, transaction_id, datetime, symbol, side,"
+                " shares, price, fee, tax) VALUES (?, ?, ?, ?, 'BUY', ?, 100.0, 0, 0)",
+                (BROKER_TRADE_REPUBLIC, tid, f"2024-01-{day}T10:00:00", ISIN_ETF, shares),
+            )
+        conn.commit()
+    calls = []
+    real_scatter = matplotlib.axes.Axes.scatter
+
+    def spy(self, *args, **kwargs):
+        calls.append((args, kwargs))
+        return real_scatter(self, *args, **kwargs)
+
+    monkeypatch.setattr(matplotlib.axes.Axes, "scatter", spy)
+    out = tmp_path / "buys.png"
+    base = ["--db", str(db), "--config", str(config), "--currency-meta", str(meta),
+            "--as-of", "2024-02-01"]
+
+    assert portfolio_mod.main([*base, "--chart", str(out), "--isin", ISIN_ETF]) == 0
+
+    (args, kwargs), = calls
+    assert len(args[0]) == 2  # one marker per day, not per buy
+    assert list(kwargs["c"]) == [3 * 102.0, 1 * 104.0]  # EUR bought: close x shares
+    assert kwargs["s"][0] > kwargs["s"][1]
+    assert kwargs["label"] == "Buys (3 on 2 days)"

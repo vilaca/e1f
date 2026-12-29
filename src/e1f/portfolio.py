@@ -890,21 +890,32 @@ def _cmd_chart_buys(
     )
     # Markers sit on the line: each buy is drawn at the close of its day (or the latest
     # earlier close when the market was shut), not at the executed price, which can differ.
-    marks = []
+    # Buys landing on the same plotted day accumulate into one marker whose size and colour
+    # follow the EUR bought (shares x that close).
+    by_day: dict[date, float] = {}
     for row in buys:
         idx = bisect_right(days, date.fromisoformat(row[1][:10])) - 1
         if idx >= 0:
-            marks.append((days[idx], prices[idx], row[4]))
-    ax.scatter(
-        np.array([m[0] for m in marks], dtype="datetime64[D]"),
-        [m[1] for m in marks],
-        s=[20 + 2.0 * m[2] for m in marks],
-        color="#c44e52",
-        edgecolor="black",
-        linewidth=0.5,
-        zorder=3,
-        label=f"Buys ({len(marks)})",
-    )
+            by_day[days[idx]] = by_day.get(days[idx], 0.0) + row[4] * prices[idx]
+    marks = sorted(by_day.items())
+    if marks:
+        amounts = np.array([a for _, a in marks])
+        mark_days = [d for d, _ in marks]
+        mark_prices = [prices[days.index(d)] for d in mark_days]
+        top = float(amounts.max()) or 1.0
+        points = ax.scatter(
+            np.array(mark_days, dtype="datetime64[D]"),
+            mark_prices,
+            s=30 + 170.0 * amounts / top,
+            c=amounts,
+            cmap="YlOrRd",
+            vmin=0.0,
+            edgecolor="black",
+            linewidth=0.5,
+            zorder=3,
+            label=f"Buys ({len(buys)} on {len(marks)} days)",
+        )
+        fig.colorbar(points, ax=ax, pad=0.02).set_label("EUR bought that day")
     held = merge_holdings_across_brokers(compute_holdings(rows))
     if held:
         ax.axhline(
@@ -1065,7 +1076,8 @@ Examples:
         nargs="?",
         const="chart.png",
         metavar="FILE",
-        help="Save a price chart (EUR closes, one marker per buy on that day's close, "
+        help="Save a price chart (EUR closes, buys on that day's close, same-day buys accumulated "
+        "with size/colour by EUR bought, "
         "average-paid line) for the fund given by --isin (default file: chart.png)",
     )
     parser.add_argument("--isin", help="Fund to chart with --chart")
