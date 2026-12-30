@@ -24,8 +24,13 @@ jobs:
         with:
           python-version: "3.14"
 
-      - name: Sync dependencies (locked)
-        run: uv sync --extra dev
-
-      - name: pip-audit
-        run: uvx pip-audit==2.10.1
+      # Audit the locked dependency set itself. A bare `uvx pip-audit` audits its own
+      # isolated environment, not this project's.
+      - name: pip-audit (locked dependencies)
+        run: |
+          uv export --extra dev --no-hashes --frozen --no-emit-project --quiet > requirements-audit.txt
+          # CVE-2026-137940: Pillow ImageMath crash on a crafted TIFF, no fixed release yet.
+          # e1f only writes chart PNGs; it never opens images or calls ImageMath. Remove
+          # the ignore once Pillow ships a fix.
+          uvx pip-audit==2.10.1 -r requirements-audit.txt --disable-pip --no-deps \
+            --ignore-vuln CVE-2026-137940
