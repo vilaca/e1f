@@ -9,8 +9,7 @@
       "Bash(git commit *)",
       "Bash(git diff*)",
       "Bash(git log*)",
-      "Bash(git status*)",
-      "Bash(git push *)"
+      "Bash(git status*)"
     ]
   }
 }
