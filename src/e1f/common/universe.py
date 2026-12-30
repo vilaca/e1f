@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Self
+from urllib.parse import quote
 
 import requests
 from ftgo import get_fund_stats, get_xid
@@ -19,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 _FTGO_TER_FIELDS = ("Ongoing charge", "Net expense ratio")
 _JUSTETF_PROFILE_URL = "https://www.justetf.com/en/etf-profile.html?isin={isin}"
+_ISIN_SHAPE = re.compile(r"[A-Z]{2}[A-Z0-9]{9}[0-9]")
 
 
 def fund_currency_from_name(name: str) -> str | None:
@@ -147,9 +149,14 @@ def _justetf_field(html: str, field: str) -> str | None:
 
 
 def _fetch_justetf_html(isin: str) -> str | None:
+    if not _ISIN_SHAPE.fullmatch(isin):
+        logger.debug("justETF profile skipped: %r is not an ISIN", isin)
+        return None
+    url = _JUSTETF_PROFILE_URL.format(isin=quote(isin, safe=""))
+
     def _get() -> str:
         response = requests.get(
-            _JUSTETF_PROFILE_URL.format(isin=isin),
+            url,
             timeout=15,
             headers={"User-Agent": "e1f/0.1"},
         )

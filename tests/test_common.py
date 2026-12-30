@@ -425,6 +425,45 @@ def test_fetch_justetf_html(monkeypatch):
     assert "0.07%" in html
 
 
+def test_fetch_justetf_html_requests_quoted_isin_url(monkeypatch):
+    seen: list[str] = []
+
+    class FakeResponse:
+        text = "ok"
+
+        @staticmethod
+        def raise_for_status() -> None:
+            return None
+
+    def fake_get(url, *a, **k):
+        seen.append(url)
+        return FakeResponse()
+
+    monkeypatch.setattr("e1f.common.universe.requests.get", fake_get)
+    assert _fetch_justetf_html("IE00B4L5Y983") == "ok"
+    assert seen == ["https://www.justetf.com/en/etf-profile.html?isin=IE00B4L5Y983"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "IE00B4L5Y98/",
+        "IE00B4L5Y98?",
+        "../../etc/passwd",
+        "IE00B4L5Y98 ",
+        "ie00b4l5y983",
+        "",
+        "IE00B4L5Y98X",
+    ],
+)
+def test_fetch_justetf_html_rejects_invalid_isin_before_network(monkeypatch, bad):
+    def boom(*a, **k):
+        raise AssertionError("network must not be called")
+
+    monkeypatch.setattr("e1f.common.universe.requests.get", boom)
+    assert _fetch_justetf_html(bad) is None
+
+
 def test_enrich_uses_justetf_for_currency_silently(monkeypatch, capsys):
     # justETF is primary: currency from structured field, no warning emitted
     html = '<td data-testid="tl_etf-basics_value_fund-currency">USD</td>'
